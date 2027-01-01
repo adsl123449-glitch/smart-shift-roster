@@ -39,7 +39,37 @@ function generate(){if(S.mode===2)return generateMode2();if(S.people.length<2)re
 
 function segmentInfo(k){let d=dt(k),dow=d.getDay(),sun=add(d,-dow),type=dow<=2?"A":"B",start=type==="A"?sun:add(sun,3),length=type==="A"?3:4;return{type,start:iso(start),week:iso(sun),length}}
 function mode2Valid(history,a){let sorted=[...history].sort((x,y)=>x.start.localeCompare(y.start)),last={},weeks={},bad=[];for(const b of sorted){if(last[b.person]===b.type)bad.push({p:b.person,from:b.start,to:b.start});last[b.person]=b.type;weeks[b.week]=weeks[b.week]||{};weeks[b.week][b.type]=b.person}for(const w of Object.values(weeks))if(w.A&&w.B&&w.A===w.B)bad.push({p:w.A,from:"同一週",to:"A/B 區段不可同一人"});for(const b of sorted)if(!S.people.includes(b.person))bad.push({p:b.person,from:b.start,to:b.start});for(const b of sorted){if(b.type==="A"){const prev=sorted.filter(x=>x.type==="B"&&x.start<b.start).slice(-1)[0];if(prev&&prev.person===b.person)bad.push({p:b.person,from:prev.start,to:b.start})}}for(let d=dt(S.start);d<=end();d=add(d,1)){if(d.getDay()===0){let sat=iso(add(d,-1)),sun=iso(d);if(a[sat]&&a[sat]===a[sun])bad.push({p:a[sat],from:iso(add(d,-6)),to:sun})}}return bad}
-function mode2Check(a){return mode2Valid(S.mode2History||[],a)}
+function mode2Check(a){
+  const history=[...(S.mode2History||[])];
+  const bad=mode2Valid(history,a);
+  // 所有人週一至週五固定上班；週六、週日只有被排到值班的人上班。
+  // 因此以完整日曆逐日檢查每個人的所有 7 日連續區間，不能只看相鄰區段。
+  const duty={...a},dates=Object.keys(a);
+  for(const b of history){
+    for(let i=0;i<(b.length|| (b.type==="A"?3:4));i++){
+      const k=iso(add(dt(b.start),i));
+      if(!duty[k])duty[k]=b.person;
+      dates.push(k);
+    }
+  }
+  if(!dates.length)return bad;
+  const parsed=dates.map(dt).filter(d=>!Number.isNaN(d.getTime()));
+  if(!parsed.length)return bad;
+  let first=parsed.reduce((x,y)=>x<y?x:y),last=parsed.reduce((x,y)=>x>y?x:y);
+  first=add(first,-6);last=add(last,6);
+  for(const p of S.people){
+    for(let start=new Date(first);start<=last;start=add(start,1)){
+      let consecutive=true;
+      for(let i=0;i<7;i++){
+        const d=add(start,i),day=d.getDay(),k=iso(d);
+        const works=(day>=1&&day<=5)||((day===0||day===6)&&duty[k]===p);
+        if(!works){consecutive=false;break}
+      }
+      if(consecutive)bad.push({p,from:iso(start),to:iso(add(start,6))});
+    }
+  }
+  return bad;
+}
 function generateMode2(){if(S.people.length<2)return alert("至少需要 2 位人員。");const first=add(dt(S.start),-dt(S.start).getDay()),last=end(),lastSat=add(last,6-last.getDay());let history=(S.mode2History||[]).filter(b=>b.start<iso(first)),counts={},lastType={};S.people.forEach(p=>counts[p]=0);history.sort((x,y)=>x.start.localeCompare(y.start)).forEach(b=>{counts[b.person]=(counts[b.person]||0)+1;lastType[b.person]=b.type});let blocks=[];for(let sun=new Date(first);sun<=lastSat;sun=add(sun,7)){const week=iso(sun);for(const seg of [{type:"A",start:iso(sun),length:3},{type:"B",start:iso(add(sun,3)),length:4}]){let paired=seg.type==="A"?history.filter(x=>x.type==="B"&&x.start<seg.start).slice(-1)[0]?.person:blocks.find(x=>x.week===week&&x.type==="A")?.person;let candidates=S.people.filter(p=>lastType[p]!==seg.type&&p!==paired).sort((x,y)=>(counts[x]||0)-(counts[y]||0)||S.people.indexOf(x)-S.people.indexOf(y));if(!candidates.length)return alert("目前人員與輪值歷史無法同時符合 A/B 不同人及個人交替規則，請調整起始日期或檢查歷史排班。");let person=candidates[0],b={week,type:seg.type,start:seg.start,length:seg.length,person};blocks.push(b);history.push(b);lastType[person]=seg.type;counts[person]=(counts[person]||0)+1}}
 let a={...S.a};for(let d=new Date(first);d<=lastSat;d=add(d,1))delete a[iso(d)];for(const b of blocks)for(let i=0;i<b.length;i++)a[iso(add(dt(b.start),i))]=b.person;const old=S.mode;S.mode=2;let bad=mode2Valid(history,a);if(bad.length){S.mode=old;return alert("排班未通過交替或連續上班檢查，未儲存。")}S.a=a;S.aMode2={...a};S.mode2History=history;S.cursor=new Date(dt(S.start).getFullYear(),dt(S.start).getMonth(),1);save();render();setStatus("模式二排班完成：A（日、一、二）與 B（三、四、五、六）整段指派，個人交替及連續 7 天檢查通過。",false)}
 
